@@ -122,6 +122,43 @@ prune_kind() {
 }
 
 #=================================================
+# リモート側の世代管理（rcloneで一覧→古いものを削除）
+#=================================================
+prune_remote_kind() {
+  local kind="$1" keep="$2"
+  local -a files=()
+  local count excess i f
+
+  if (( keep < 1 )); then
+    err "keep must be >= 1 (kind=$kind)"
+    return 1
+  fi
+
+  # リモートのファイル名一覧を古い順に並べる
+  mapfile -t files < <(
+    rclone lsf "$REMOTE" --files-only 2>/dev/null \
+      | grep -E "^${APP_NAME}-${kind}-.*\.sql\.gz$" \
+      | sort
+  )
+
+  count=${#files[@]}
+  excess=$(( count - keep ))
+  if (( excess <= 0 )); then
+    return 0
+  fi
+
+  for (( i = 0; i < excess; i++ )); do
+    f="${files[i]}"
+    if [[ "$DRY_RUN" == "1" ]]; then
+      log "[dry-run] would delete remote: ${REMOTE}/${f}"
+    else
+      log "delete remote: ${REMOTE}/${f}"
+      rclone deletefile "${REMOTE}/${f}"
+    fi
+  done
+}
+
+#=================================================
 # 本体
 #=================================================
 mkdir -p -- "$BACKUP_DIR"
@@ -154,6 +191,10 @@ fi
 prune_kind daily   "$KEEP_DAILY"
 prune_kind weekly  "$KEEP_WEEKLY"
 prune_kind monthly "$KEEP_MONTHLY"
+
+prune_remote_kind daily   "$KEEP_DAILY"
+prune_remote_kind weekly  "$KEEP_WEEKLY"
+prune_remote_kind monthly "$KEEP_MONTHLY"
 
 log "done: $final_file"
 if [[ "$DRY_RUN" != "1" ]]; then
